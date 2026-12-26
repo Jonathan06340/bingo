@@ -20,6 +20,10 @@
     --button: #1f6feb;
     --auto: #218838;
     --reset: #d94a4a;
+    --aim: #0a8f3c;
+    --aim-star: #e0a800;
+    /* Un couloir a viser est allume ce temps, puis eteint autant. */
+    --aim-phase: 500ms;
   }
 
   * { box-sizing: border-box; }
@@ -112,6 +116,13 @@
   }
 
   .corridor-slot.active { background: var(--slot-on); }
+
+  /* Aide a la visee : les deux cases d'un couloir a viser clignotent ensemble, allumees d'abord. */
+  .corridor-slot.aim { animation: aim-blink calc(2 * var(--aim-phase)) step-end infinite; }
+  @keyframes aim-blink {
+    0% { box-shadow: inset 0 0 0 3px var(--aim); }
+    50% { box-shadow: none; }
+  }
 
   .slot-number {
     font-weight: 900;
@@ -390,6 +401,20 @@
   .bingo-cell.line3 { background: var(--line-3); }
   .bingo-cell.line4 { background: var(--line-4); }
   .bingo-cell.line5 { background: var(--line-5); }
+
+  /* Une case qui ferait gagner son carton a la bille suivante est encadree, sans clignoter ;
+     l'etoile marque le numero qui rapporterait le plus. */
+  .bingo-cell.aim-case { box-shadow: inset 0 0 0 3px var(--aim); }
+  .bingo-cell.aim-best { position: relative; }
+  .bingo-cell.aim-best::after {
+    content: '\2605';
+    position: absolute;
+    top: 1px;
+    right: 3px;
+    color: var(--aim-star);
+    font-size: clamp(10px, 1.6vh, 18px);
+    line-height: 1;
+  }
 
   .bingo-number {
     color: black;
@@ -895,7 +920,7 @@
   <section class="cards" id="cards"></section>
   <div class="history" id="history"><strong>Historique :</strong> —</div>
 </div>
-<div class="signature">Version 23 · By JT for PMGAMES</div>
+<div class="signature">Version 24 · By JT for PMGAMES</div>
 
 <div class="modal-backdrop" id="accountingBackdrop" role="dialog" aria-modal="true" aria-labelledby="accountingTitle">
   <div class="accounting-modal">
@@ -1019,7 +1044,7 @@
   </div>
 </div>
 
-<script src="cartons.js?v=23"></script>
+<script src="cartons.js?v=24"></script>
 <script>
 (() => {
   const STORAGE_KEY = 'jtPmgamesBingoSettingsV2';
@@ -2104,6 +2129,72 @@
     return analysis;
   }
 
+  // Aide a la visee, en jeu bille par bille : les couloirs qui donneraient a la bille suivante
+  // un numero qui fait gagner, et sur chaque carton les cases de ces numeros qui y gagneraient.
+  const CENTS_PER_EURO = 100;
+
+  function cardGainsInCents(numbers) {
+    return cardsData.map(card => analyzeCard(card, numbers)
+      .reduce((sum, line) => sum + Math.round(PAYTABLE[`line${line.level}`] * CENTS_PER_EURO), 0));
+  }
+
+  // Un couloir donne son numero du haut si aucune bille n'y est passee, celui du bas apres un
+  // passage, plus rien apres deux.
+  function nextNumberOfCorridor(corridorIndex) {
+    const pass = corridorPasses[corridorIndex];
+    const slots = slotsByCorridor[corridorIndex];
+    return pass < slots.length ? slots[pass].number : null;
+  }
+
+  // Les numeros que la bille suivante peut donner et qui feraient gagner plus : ce qu'ils
+  // rapporteraient en plus, et les cartons ou le gain augmenterait.
+  function nextBallWinningNumbers() {
+    const before = cardGainsInCents(drawnNumbers);
+    const totalBefore = before.reduce((a, b) => a + b, 0);
+    const winning = new Map();
+    corridorNames.forEach((_, corridorIndex) => {
+      const number = nextNumberOfCorridor(corridorIndex);
+      if (number === null || winning.has(number)) return;
+      const after = cardGainsInCents(new Set([...drawnNumbers, number]));
+      const extraCents = after.reduce((a, b) => a + b, 0) - totalBefore;
+      if (extraCents <= 0) return;
+      winning.set(number, { extraCents, cards: after.map((gain, cardIndex) => gain > before[cardIndex]) });
+    });
+    return winning;
+  }
+
+  function clearNextBallHints() {
+    document.querySelectorAll('.aim, .aim-case, .aim-best')
+      .forEach(element => element.classList.remove('aim', 'aim-case', 'aim-best'));
+  }
+
+  // Le plus gros gain porte l'etoile ; a gain egal, le plus petit numero.
+  function bestNumber(winning) {
+    return [...winning.entries()]
+      .sort(([numberA, a], [numberB, b]) => b.extraCents - a.extraCents || numberA - numberB)[0][0];
+  }
+
+  function showNextBallHints() {
+    clearNextBallHints();
+    if (ballCount >= MAX_BALLS) return;
+    const winning = nextBallWinningNumbers();
+    if (!winning.size) return;
+    const best = bestNumber(winning);
+    // Le clignotement repart allume a chaque bille.
+    void corridorsEl.offsetWidth;
+    corridorNames.forEach((_, corridorIndex) => {
+      if (!winning.has(nextNumberOfCorridor(corridorIndex))) return;
+      slotsByCorridor[corridorIndex]
+        .forEach(slot => document.getElementById(`corridor-${slot.id}`).classList.add('aim'));
+    });
+    winning.forEach(({ cards }, number) => cards.forEach((wins, cardIndex) => {
+      if (!wins) return;
+      const cell = cardsEl.children[cardIndex].querySelector(`.bingo-cell[data-number="${number}"]`);
+      cell.classList.add('aim-case');
+      if (number === best) cell.classList.add('aim-best');
+    }));
+  }
+
   function updateInfo() {
     counterEl.textContent = `Billes : ${ballCount} / ${MAX_BALLS}`;
     historyEl.innerHTML = `<strong>Historique :</strong> ${history.length ? history.join(' · ') : '—'}`;
@@ -2358,6 +2449,8 @@
     autoRunning = true;
     drawBtn.disabled = true;
     autoBtn.disabled = true;
+    // L'aide a la visee ne sert qu'en jeu bille par bille.
+    clearNextBallHints();
 
     while (ballCount < MAX_BALLS) {
       drawBall();
@@ -2373,6 +2466,7 @@
     if (autoRunning) return;
     prepareFreshGameForAction();
     drawBall();
+    showNextBallHints();
   });
   autoBtn.addEventListener('click', drawConfiguredBalls);
   batchBtn.addEventListener('click', simulateBatch);
