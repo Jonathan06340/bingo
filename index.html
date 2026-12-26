@@ -403,7 +403,7 @@
   .bingo-cell.line5 { background: var(--line-5); }
 
   /* Une case qui ferait gagner son carton a la bille suivante est encadree, sans clignoter ;
-     l'etoile marque le numero qui rapporterait le plus. */
+     l'etoile marque les numeros qui rapporteraient le plus. */
   .bingo-cell.aim-case { box-shadow: inset 0 0 0 3px var(--aim); }
   .bingo-cell.aim-best { position: relative; }
   .bingo-cell.aim-best::after {
@@ -2168,10 +2168,10 @@
       .forEach(element => element.classList.remove('aim', 'aim-case', 'aim-best'));
   }
 
-  // Le plus gros gain porte l'etoile ; a gain egal, le plus petit numero.
-  function bestNumber(winning) {
-    return [...winning.entries()]
-      .sort(([numberA, a], [numberB, b]) => b.extraCents - a.extraCents || numberA - numberB)[0][0];
+  // Le plus gros gain porte l'etoile, et tous les numeros qui le font a egalite.
+  function bestNumbers(winning) {
+    const bestCents = Math.max(...[...winning.values()].map(({ extraCents }) => extraCents));
+    return new Set([...winning].filter(([, { extraCents }]) => extraCents === bestCents).map(([number]) => number));
   }
 
   function showNextBallHints() {
@@ -2179,7 +2179,7 @@
     if (ballCount >= MAX_BALLS) return;
     const winning = nextBallWinningNumbers();
     if (!winning.size) return;
-    const best = bestNumber(winning);
+    const best = bestNumbers(winning);
     // Le clignotement repart allume a chaque bille.
     void corridorsEl.offsetWidth;
     corridorNames.forEach((_, corridorIndex) => {
@@ -2191,7 +2191,7 @@
       if (!wins) return;
       const cell = cardsEl.children[cardIndex].querySelector(`.bingo-cell[data-number="${number}"]`);
       cell.classList.add('aim-case');
-      if (number === best) cell.classList.add('aim-best');
+      if (best.has(number)) cell.classList.add('aim-best');
     }));
   }
 
